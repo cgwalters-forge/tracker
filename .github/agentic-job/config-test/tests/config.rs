@@ -211,7 +211,7 @@ const KINDS: [&str; 6] = ["implement", "fix", "triage", "research", "session", "
 
 // Run the shipped workflow code with only the API transport replaced.
 #[test]
-fn midstream_sync_only_fast_forwards_and_reports_every_refusal() {
+fn midstream_sync_fast_forwards_or_reapplies_the_marker_and_reports_every_refusal() {
     let workflow = read("../workflows/midstream-sync.yml");
     assert!(workflow.contains("cron: '19 * * * *'"));
     assert!(workflow.contains("  workflow_dispatch:\n"));
@@ -228,7 +228,7 @@ fn midstream_sync_only_fast_forwards_and_reports_every_refusal() {
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const script = require('node:fs').readFileSync(0, 'utf8');
-const old = 'a'.repeat(40), target = 'b'.repeat(40);
+const old = 'a'.repeat(40), target = 'b'.repeat(40), rebased = 'c'.repeat(40);
  const workflows = [
    { path: '.github/workflows/tests.yml', state: 'disabled_manually' },
    { path: '.github/workflows/release.yml', state: 'active' },
@@ -260,6 +260,19 @@ const old = 'a'.repeat(40), target = 'b'.repeat(40);
      assert.equal(command, 'gh');
      assert.deepEqual(Array.from(args.slice(0, 3)), ['api', '--hostname', 'github.com']);
      const path = args[3];
+     // The marker re-apply creates one tree and one commit before its ref update.
+     if (/\/git\/(trees|commits)$/.test(path)) {
+       assert.ok(mode.startsWith('marker'), path);
+       assert.deepEqual(Array.from(args.slice(4)), ['--method', 'POST', '--input', '-']);
+       const body = JSON.parse(options.input);
+       writes.push(path);
+       if (path.endsWith('/trees')) {
+         assert.deepEqual(body, { base_tree: 'tree', tree: [{ path: '.github/agentic-job/accept-owner-branches', mode: '100644', type: 'blob', sha: 'blob' }] });
+         return JSON.stringify({ sha: 'newtree' });
+       }
+       assert.deepEqual(body, { message: 'accept', author: { name: 'bot' }, tree: 'newtree', parents: [target] });
+       return JSON.stringify({ sha: rebased });
+     }
      if (!path.includes('/git/refs/heads/')) {
        assert.equal(args.length, 4, 'only default-branch ref updates may write');
        assert.equal(options.input, undefined);
@@ -276,6 +289,19 @@ const old = 'a'.repeat(40), target = 'b'.repeat(40);
       if (mode === 'repos-fail') throw Error('unavailable');
       result = mode === 'fork-overflow' ? Array(101).fill(rows[0]) : rows;
     }
+    else if (/^repos\/cgwalters-forge\/[^/]+\/compare\//.test(path)) {
+      assert.ok(path.endsWith(`/compare/${target}...${old}`), path);
+      const marker = { filename: '.github/agentic-job/accept-owner-branches', status: 'added', sha: 'blob' };
+      result = { status: 'behind', files: [] };
+      if (['diverged', 'ci-diverged'].includes(mode)) result = { status: 'diverged', files: [marker, { filename: 'src/lib.rs', status: 'modified' }] };
+      if (mode === 'marker' || mode === 'marker-race') result = { status: 'diverged', files: [marker], commits: [
+        { parents: [{}], commit: { message: 'accept', author: { name: 'bot' } } },
+        { parents: [{}, {}], commit: { message: 'Merge', author: { name: 'x' } } }] };
+      if (mode === 'marker-ahead') result = { status: 'ahead', files: [marker] };
+    } else if (/^repos\/cgwalters-forge\/[^/]+\/git\/commits\//.test(path)) {
+      assert.ok(path.endsWith(`/git/commits/${target}`), path);
+      result = { tree: { sha: 'tree' } };
+    }
     else if (path === 'repos/upstream/project') result = { default_branch: 'trunk' };
      else if (path === 'repos/upstream/project/git/ref/heads/trunk') result = { object: { sha: target } };
     else if (/^repos\/cgwalters-forge\/[^/]+$/.test(path)) {
@@ -291,16 +317,21 @@ const old = 'a'.repeat(40), target = 'b'.repeat(40);
        }
     } else if (path.includes('/git/refs/heads/forge/main')) {
       const body = JSON.parse(options.input);
-      assert.deepEqual(body, { sha: target, force: false });
+      const forced = mode === 'marker';
+      assert.deepEqual(body, forced ? { sha: rebased, force: true } : { sha: target, force: false });
       assert.deepEqual(Array.from(args.slice(4)), ['--method', 'PATCH', '--input', '-']);
       writes.push(path);
-      if (['diverged', 'ci-diverged', 'protected', 'multiple'].includes(mode) && (mode !== 'multiple' || path.includes('/blocked/'))) {
+      if (['protected', 'multiple'].includes(mode) && (mode !== 'multiple' || path.includes('/blocked/'))) {
         const error = Error('refused'); error.stderr = 'HTTP 422'; throw error;
       }
-       const sha = mode === 'race' ? old : target;
+       const sha = mode === 'race' ? old : forced ? rebased : target;
        refs.set(path.replace('/git/refs/', '/git/ref/'), sha);
        result = { object: { sha } };
-     } else if (path.includes('/git/ref/heads/forge/main')) result = { object: { sha: mode === 'equal' ? target : refs.get(path) ?? old } };
+     } else if (path.includes('/git/ref/heads/forge/main')) {
+       // marker-race: the fork moves after the compare, before the forced update.
+       const moved = mode === 'marker-race' && reads.filter(endpoint => endpoint === path).length > 1;
+       result = { object: { sha: mode === 'equal' ? target : moved ? 'd'.repeat(40) : refs.get(path) ?? old } };
+     }
     else throw Error(`unexpected endpoint: ${path}`);
     return JSON.stringify(result);
   };
@@ -351,6 +382,21 @@ for (const mode of ['normal', 'pages', 'equal']) {
    assert.ok(!result.reads.some(path => path.includes('/actions/')));
   assert.ok(result.summary.includes(target));
 }
+// A fork carrying only the marker gets it re-applied on upstream, once.
+{
+  const result = run('marker');
+  assert.equal(result.status, 0, result.summary);
+  assert.deepEqual(result.writes, ['repos/cgwalters-forge/ok/git/trees', 'repos/cgwalters-forge/ok/git/commits', 'repos/cgwalters-forge/ok/git/refs/heads/forge/main']);
+  assert.ok(result.summary.includes(`ok: marker re-applied on ${target}`), result.summary);
+  const ahead = run('marker-ahead');
+  assert.equal(ahead.status, 0, ahead.summary);
+  assert.equal(ahead.writes.length, 0);
+  assert.ok(ahead.summary.includes(`ok: marker already on ${target}`), ahead.summary);
+  const race = run('marker-race');
+  assert.equal(race.status, 1, race.summary);
+  assert.ok(!race.writes.some(path => path.includes('/git/refs/')), race.writes);
+}
+assert.equal(run('diverged').writes.length, 0);
 for (const mode of ['diverged', 'protected', 'race', 'missing-parent', 'archived', 'changed-metadata', 'census-fail', 'repos-fail', 'fork-overflow', 'overflow', 'multiple']) {
   const result = run(mode);
   assert.equal(result.status, 1, mode);

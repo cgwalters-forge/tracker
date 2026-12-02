@@ -30,9 +30,11 @@ jobs:
           const { execFileSync } = require('node:child_process');
           const { appendFileSync } = require('node:fs');
           const org = 'cgwalters-forge';
+          // agentic-job's push-acceptance marker, the one change a fork may carry (#2038).
+          const marker = '.github/agentic-job/accept-owner-branches';
           const audit = process.env.MIDSTREAM_CI === 'enabled';
           // The inventory has its own budget and cannot starve sync.
-          const newBudget = () => ({ requests: 650, deadline: Date.now() + 360000 });
+          const newBudget = () => ({ requests: 1300, deadline: Date.now() + 360000 });
           let budget = newBudget();
           function requestTimeout() {
             // Bound stalled requests and oversized org censuses, without retries.
@@ -40,10 +42,10 @@ jobs:
             if (--budget.requests < 0 || remaining <= 0) throw new Error('request/deadline budget exhausted');
             return Math.min(20000, remaining);
           }
-          function api(path, body) {
+          function api(path, body, method = 'PATCH') {
             const timeout = requestTimeout();
             const args = ['api', '--hostname', 'github.com', path];
-            if (body) args.push('--method', 'PATCH', '--input', '-');
+            if (body) args.push('--method', method, '--input', '-');
             try {
               const out = execFileSync('gh', args, {
                 input: body ? JSON.stringify(body) : undefined, encoding: 'utf8',
@@ -133,14 +135,46 @@ jobs:
                 const path = `repos/${name}/git/refs/heads/${branchPath(fork.default_branch)}`;
                 const current = api(path.replace('/git/refs/', '/git/ref/')).object?.sha;
                 if (!sha(current)) throw new Error('invalid fork commit');
-                if (current !== target) {
+                let want = target;
+                let how = 'already equal to';
+                const diff = current === target ? null : api(`repos/${name}/compare/${target}...${current}`);
+                if (diff?.status === 'behind') {
                   // The server checks ancestry against the live ref, including races.
-                  // Never merge, force, or change a ruleset to make this succeed.
                   api(path, { sha: target, force: false });
+                  how = 'fast-forwarded to';
+                } else if (diff) {
+                  // A fork whose only own change adds the marker carries that
+                  // one file on upstream; any other divergence is left for a
+                  // human. Never merge or change a ruleset to sync.
+                  const files = diff.files ?? [];
+                  if (files.length !== 1 || files[0].filename !== marker || files[0].status !== 'added') {
+                    throw new Error('diverged beyond the push-acceptance marker');
+                  }
+                  if (diff.status === 'ahead') {
+                    want = current;
+                    how = 'marker already on';
+                  } else {
+                    const own = (diff.commits ?? []).filter(c => c.parents?.length === 1).at(-1)?.commit;
+                    if (!own) throw new Error('no marker commit to re-apply');
+                    const tree = api(`repos/${name}/git/trees`, {
+                      base_tree: api(`repos/${name}/git/commits/${target}`).tree?.sha,
+                      tree: [{ path: marker, mode: '100644', type: 'blob', sha: files[0].sha }],
+                    }, 'POST').sha;
+                    want = api(`repos/${name}/git/commits`, {
+                      message: own.message, author: own.author, tree, parents: [target],
+                    }, 'POST').sha;
+                    if (!sha(want)) throw new Error('invalid rebased commit');
+                    // REST has no lease, so recheck the ref just before forcing.
+                    if (api(path.replace('/git/refs/', '/git/ref/')).object?.sha !== current) {
+                      throw new Error('fork moved during sync');
+                    }
+                    api(path, { sha: want, force: true });
+                    how = 'marker re-applied on';
+                  }
                 }
                 const actual = api(path.replace('/git/refs/', '/git/ref/')).object?.sha;
-                if (actual !== target) throw new Error('fork moved during sync; does not match observed upstream');
-                results.push(`${name}: ${current === target ? 'already equal' : 'fast-forwarded'} to ${target}`);
+                if (actual !== want) throw new Error('fork moved during sync; does not match observed upstream');
+                results.push(`${name}: ${how} ${target}`);
               } catch (error) {
                 failed = true;
                 results.push(`${name}: NOT SYNCED — ${error.message} (divergence, protection or API refusal; inspect this fork)`);

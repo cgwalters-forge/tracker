@@ -796,14 +796,19 @@ It uses `CGWALTERS_BOT_PAT` in `agent-apply` to fast-forward forks discovered fr
 the live org census: custom property `origin=fork`, topic `bot-midstream`, and a
 GitHub `parent`. There is no sync allowlist. Each fork's default branch tracks its
 parent's default branch, even when their branch names differ. The summary lists
-every selected fork as equal, fast-forwarded, or not synced with a reason; any
-refusal fails the job while allowing the remaining forks to be checked.
+every selected fork as equal, fast-forwarded, marker re-applied, or not synced with
+a reason; any refusal fails the job while allowing the remaining forks to be checked.
 
-To prevent losing fork-only commits or racing pushes, the only branch write is a ref
-update with `force=false`; the workflow never merges, resets, or bypasses rules.
-It checks equality against the observed upstream commit after each update.
+To prevent losing fork-only commits or racing pushes, a fork that is only behind
+gets a ref update with `force=false`. The one fork-only change the sync carries
+forward is agentic-job's `.github/agentic-job/accept-owner-branches` marker: when
+a fork's whole difference from upstream is adding that file, the sync commits
+it again on the upstream head (keeping the original author and message),
+rechecks that the fork has not moved, and force-updates the ref. Any other
+divergence is reported, never merged or reset, and the workflow never bypasses
+rules. It checks the ref against the expected commit after each update.
 Discovery completes before writes, with at most ten 100-row pages per org list,
-100 forks, 650 requests (enough for two full censuses and six per fork), twenty seconds per request and six minutes total API
+100 forks, 1300 requests (enough for two full censuses and up to eleven per fork), twenty seconds per request and six minutes total API
 time inside a fifteen-minute job. A truncated or failed census fails without writes.
 Upstream movement after observation is picked up next run. No live sync has been
 performed as part of this implementation.

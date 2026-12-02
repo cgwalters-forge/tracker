@@ -575,8 +575,9 @@ could act on the same PR. Its `Justfile` is already occupied; its
 recompiles gh-aw sources and refreshes `.github/aw/actions-lock.json`. It does
 not own agent-board or actions wrapper pins. Before staging,
 agree who owns downstream-only files on `main` and which PR checks and
-privileged events may coexist. Tracker's midstream sync only fast-forwards:
-after a downstream-only commit it reports divergence rather than merging
+privileged events may coexist. Tracker's midstream sync only fast-forwards,
+apart from re-applying agentic-job's push-acceptance marker: after any
+other downstream-only commit it reports divergence rather than merging
 upstream changes. Resolve that ownership before relying on sync. If unresolved,
 do not install on the fork. File presence is not evidence of activation.
 
