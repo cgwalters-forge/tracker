@@ -130,7 +130,7 @@ watch-item = true
 # Public-base fixture evidence only (#1455); experiment stays opted out.
 allow-base-secret-lines = false
 author = "Colin Walters <walters+llm@verbum.org>"
-trailers = ["Assisted-by: https://github.com/cgwalters/cgwalters#llms"]
+trailers = ["Generated-by: https://github.com/cgwalters/#llms"]
 
 # The experiment's own tables; everything above is hosted.toml's.
 

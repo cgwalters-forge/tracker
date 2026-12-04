@@ -29,4 +29,4 @@ watch-item = true
 
 [commit]
 author = "Colin Walters <walters+llm@verbum.org>"
-trailers = ["Assisted-by: https://github.com/cgwalters/cgwalters#llms"]
+trailers = ["Generated-by: https://github.com/cgwalters/#llms"]
