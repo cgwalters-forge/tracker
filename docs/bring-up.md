@@ -36,9 +36,9 @@ before dispatching anything: briefs and decisions are checked against them,
 and a new instruction is appended there, verbatim and dated, in a pull
 request. The wrapper every run goes through,
 [cgwalters-forge/actions](https://github.com/cgwalters-forge/actions), is
-used from its main in `.github/workflows/dispatch.yml`; you don't need to clone it.
+pinned in `.github/workflows/dispatch.yml`; you don't need to clone it.
 It brings [cgwalters-forge/agentic-job](https://github.com/cgwalters-forge/agentic-job)
-at the commit selected by its main.
+at the commits selected by that wrapper.
 
 Besides `gh`, one tool: [agent-board](https://github.com/cgwalters-forge/agent-board),
 the board's CLI, built from source as its README says (Rust supporting
@@ -74,6 +74,45 @@ proxy and the tailnet the runs join are on a host of his, with its own policy,
 and are not brought up from here. A manual `poll.yml` run with `apply=true`,
 or a `poll-apply.yml` dispatch, can write even with `PASS_APPLY` unset;
 the variable gates the successor chain, not a manual apply.
+
+### App credentials and the dispatch boundary
+
+At tracker [`d5c177e`](https://github.com/cgwalters-forge/tracker/tree/d5c177e4b5b3ef94d005e3b683d339d8baf38777),
+the pass dispatches **tracker's** `dispatch.yml`, not a workflow run in the
+work-target repository. `poll.yml` supplies its tracker job token as
+`DISPATCH_TOKEN` and `CGWALTERS_BOT_PAT` separately as the coordinator's
+`GH_TOKEN`. The dispatched run calls remote reusable workflows but remains a
+tracker run: [run 44807036961](https://github.com/cgwalters-forge/tracker/actions/runs/44807036961)
+confirms the execution repository, not successful App authentication.
+The non-review wrapper is pinned to actions
+[`c8cd562`](https://github.com/cgwalters-forge/actions/blob/c8cd562edc4c342b888a5a9344f87a584d5bb614/.github/workflows/cgwalters-agentic-job.yml),
+whose apply call selects agentic-job `2b937aa` (v0.6.16).
+
+The tracker repository has `vars.APP_ID` and `secrets.APP_PRIVATE_KEY`; this
+dispatch/poll path does not consume them yet. The private key need not be copied
+into the repositories hosting reusable code. Secret forwarding must be explicit
+at every reusable-workflow hop; dispatch inputs are not a secret-delivery channel.
+A dispatch credential authorizes starting a run, not that run's later writes.
+
+The agent already receives its own read-only tracker job token. Its publisher
+instead receives `CGWALTERS_BOT_PAT` as `SAFE_OUTPUTS_PAT`. App migration should
+mint separately scoped write tokens just before use in trusted status/apply jobs,
+after their applicable admission and environment gates, never on the agent runner.
+Specify repositories and permissions explicitly rather than inheriting all App
+installation permissions. Tokens minted before a long agent run may expire.
+Caller steps cannot be inserted inside a reusable apply job; minting near each
+consumer needs workflow changes or a trusted credential service, not a pre-job
+that passes masked tokens through outputs after disabling revocation.
+
+This requires wrapper/key-minting plumbing, not a secret substitution. The deployed
+fork publisher requires a user token for `/user`, fork creation and push;
+App-backed native API publication and user-backed fork publication are separate
+capabilities. The role-token interface already exists in the pinned agentic-job
+[`apply.yml`](https://github.com/cgwalters-forge/agentic-job/blob/2b937aaac81da06d8bff5f317e58df6ad7063e1e/.github/workflows/apply.yml),
+but does not remove that fork restriction and is not exposed by this
+deployed wrapper. The wrapper's own pin does not pin every dependency: it still
+calls `actions/admit@main` and `actions/deployment@main`. No App token was minted
+or used for publication in this source/deployment audit; secret values were not read.
 
 ## Dispatching a run
 
