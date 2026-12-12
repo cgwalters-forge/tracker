@@ -1,0 +1,41 @@
+# Runs one scenario from .github/stage/ against the cgwalters-forge-stage
+# playground org with a token from the stage App. See docs/stage.md.
+name: stage-scenario
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: Scenario to run, a file .github/stage/<name>.mjs
+        type: choice
+        options:
+          - smoke
+permissions: {}
+concurrency:
+  group: stage-scenario-${{ inputs.scenario }}
+jobs:
+  run:
+    # Scenario code changes only through review, so run it only from main.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/stage
+      # Pinned by commit: this step receives the App's private key. Every
+      # repository of the installation is the point: the stage org is a
+      # playground (docs/stage.md).
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0 zizmor: ignore[github-app]
+        with:
+          client-id: ${{ vars.CGWALTERS_FORGE_STAGE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CGWALTERS_FORGE_STAGE_APP }}
+          owner: cgwalters-forge-stage # zizmor: ignore[github-app]
+      - name: Run the scenario
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SCENARIO: ${{ inputs.scenario }}
+        run: node ".github/stage/$SCENARIO.mjs"
