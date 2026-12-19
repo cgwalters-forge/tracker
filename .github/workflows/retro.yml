@@ -108,7 +108,7 @@ jobs:
           persist-credentials: false
       - name: Create the job directory
         run: install -d -m 0711 /var/tmp/agentic-job
-      - uses: cgwalters-forge/agentic-job/prepare@3f9f6425119b97bb3620a38fe0adc8e79be7dc8e # v0.6.11
+      - uses: cgwalters-forge/agentic-job/prepare@2c05188779591585326695cea683bad0d988df26 # v0.6.25
         with:
           job-dir: /var/tmp/agentic-job
           binary-artifact-id: ${{ needs.policy.outputs.binary-artifact-id }}
